@@ -149,6 +149,33 @@ router.get('/exportar/csv', async (req, res) => {
   }
 });
 
+// GET /api/fichas/:id/documento/:doc - muestra un documento adjunto sin salir del panel
+// (protegido igual que el resto de la administración; no crea enlaces públicos en Drive)
+const DOCUMENTOS_FICHA = {
+  acta: 'doc_acta_nacimiento_id', curp: 'doc_curp_id', ine: 'doc_ine_id', certificado: 'doc_certificado_id',
+  titulo: 'doc_titulo_id', cedula: 'doc_cedula_id', foto: 'doc_fotografia_id',
+};
+router.get('/:id/documento/:doc', async (req, res) => {
+  const columna = DOCUMENTOS_FICHA[req.params.doc];
+  if (!columna || !/^\d+$/.test(req.params.id)) return res.status(404).send('Documento no encontrado.');
+  try {
+    const { rows } = await pool.query(`SELECT ${columna} AS archivo FROM fichas_registro WHERE id = $1`, [req.params.id]);
+    if (!rows.length || !rows[0].archivo) return res.status(404).send('Este documento no se ha cargado.');
+    const { abrirArchivo } = require('../services/googleDrive');
+    const a = await abrirArchivo(rows[0].archivo);
+    const tipo = /^(application\/pdf|image\/(jpeg|png))$/.test(a.mimeType) ? a.mimeType : 'application/octet-stream';
+    res.setHeader('Content-Type', tipo);
+    if (a.tamano) res.setHeader('Content-Length', a.tamano);
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(a.nombre || 'documento')}`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    a.stream.on('error', () => res.destroy()).pipe(res);
+  } catch (err) {
+    console.error('Error al abrir documento de ficha:', err.message);
+    if (!res.headersSent) res.status(502).send('No se pudo abrir el documento desde Google Drive. Intenta de nuevo.');
+  }
+});
+
 // GET /api/fichas/:id - detalle de una ficha
 router.get('/:id', async (req, res) => {
   try {

@@ -79,11 +79,13 @@ body.admin-tablero { background: #e3e9ef; color: #0b1520; margin: 0; }
 .admin-tablero .doc-chip.doc-ok::before { content: "✓ "; }
 .admin-tablero .doc-chip.doc-pendiente { background: #fbeaea; color: #a0242f; }
 .admin-tablero .doc-chip.doc-pendiente::before { content: "✗ "; }
+.admin-tablero a.doc-ver { text-decoration: none; cursor: pointer; }
+.admin-tablero a.doc-ver:hover { text-decoration: underline; box-shadow: 0 0 0 1px #0F6E56 inset; }
 .admin-tablero .doc-carpeta { font-size: 0.76rem; font-weight: 700; color: #0b4a55; }
 .admin-tablero .ficha-menu { position: relative; margin-left: auto; }
 .admin-tablero .ficha-menu summary { list-style: none; cursor: pointer; width: 32px; height: 30px; border-radius: 8px; border: 1px solid #c3ccd5; display: flex; align-items: center; justify-content: center; font-weight: 700; color: #1F3A5F; background: #ffffff; }
 .admin-tablero .ficha-menu summary::-webkit-details-marker { display: none; }
-.admin-tablero .ficha-menu > div { position: absolute; right: 0; top: 34px; z-index: 20; min-width: 190px; background: #ffffff; border: 1px solid #c3ccd5; border-radius: 10px; box-shadow: 0 12px 26px rgba(11,21,32,0.18); overflow: hidden; display: flex; flex-direction: column; }
+.admin-tablero .ficha-menu > div { position: absolute; right: 0; top: 34px; z-index: 20; min-width: 190px; background: #ffffff; border: 1px solid #c3ccd5; border-radius: 10px; box-shadow: 0 12px 26px rgba(11,21,32,0.18); overflow: hidden; display: flex; flex-direction: column; z-index: 1000; }
 .admin-tablero .ficha-menu > div .btn-mini { all: unset; cursor: pointer; padding: 10px 14px; font-size: 0.88rem; color: #0b1520; font-family: inherit; }
 .admin-tablero .ficha-menu > div .btn-mini:hover { background: #eef2f6; }
 .admin-tablero .ficha-menu > div .btn-mini.peligro { color: #a0242f; font-weight: 700; border-top: 1px solid #eef2f6; }

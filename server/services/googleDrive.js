@@ -128,7 +128,19 @@ async function subirArchivo({ buffer, nombreArchivo, mimeType, carpetaId }) {
   return { fileId: respuesta.data.id, url: respuesta.data.webViewLink };
 }
 
+/**
+ * Abre un archivo de Drive para mostrarlo en el panel (la cuenta de servicio lo lee;
+ * quien revisa no necesita sesión de Google ni permisos sobre la carpeta).
+ */
+async function abrirArchivo(fileId) {
+  const drive = obtenerCliente();
+  const meta = await drive.files.get({ fileId, fields: 'name, mimeType, size', supportsAllDrives: true });
+  const r = await drive.files.get({ fileId, alt: 'media', supportsAllDrives: true }, { responseType: 'stream' });
+  return { nombre: meta.data.name, mimeType: meta.data.mimeType, tamano: meta.data.size, stream: r.data };
+}
+
 module.exports = {
+  abrirArchivo,
   obtenerOCrearCarpetaEstudiante,
   subirArchivo,
   nombreSeguro,

@@ -309,19 +309,22 @@
   }
 
   const DOCUMENTOS_CHECKLIST = [
-    { campo: 'doc_acta_nacimiento_id', etiqueta: 'Acta' },
-    { campo: 'doc_curp_id', etiqueta: 'CURP' },
-    { campo: 'doc_ine_id', etiqueta: 'INE' },
-    { campo: 'doc_certificado_id', etiqueta: 'Certificado' },
-    { campo: 'doc_titulo_id', etiqueta: 'Título' },
-    { campo: 'doc_cedula_id', etiqueta: 'Cédula' },
-    { campo: 'doc_fotografia_id', etiqueta: 'Foto' },
+    { campo: 'doc_acta_nacimiento_id', etiqueta: 'Acta', clave: 'acta' },
+    { campo: 'doc_curp_id', etiqueta: 'CURP', clave: 'curp' },
+    { campo: 'doc_ine_id', etiqueta: 'INE', clave: 'ine' },
+    { campo: 'doc_certificado_id', etiqueta: 'Certificado', clave: 'certificado' },
+    { campo: 'doc_titulo_id', etiqueta: 'Título', clave: 'titulo' },
+    { campo: 'doc_cedula_id', etiqueta: 'Cédula', clave: 'cedula' },
+    { campo: 'doc_fotografia_id', etiqueta: 'Foto', clave: 'foto' },
   ];
 
   function celdaDocumentos(f) {
-    const items = DOCUMENTOS_CHECKLIST.map(({ campo, etiqueta }) => {
+    const items = DOCUMENTOS_CHECKLIST.map(({ campo, etiqueta, clave }) => {
       const cargado = Boolean(f[campo]);
-      return `<span class="doc-chip ${cargado ? 'doc-ok' : 'doc-pendiente'}" title="${etiqueta}: ${cargado ? 'cargado' : 'pendiente'}">${etiqueta}</span>`;
+      // Cargado: se abre en una pestaña nueva desde el propio panel (no requiere sesión de Google)
+      return cargado
+        ? `<a class="doc-chip doc-ok doc-ver" href="/api/fichas/${f.id}/documento/${clave}" target="_blank" rel="noopener" title="Ver ${etiqueta}">${etiqueta}</a>`
+        : `<span class="doc-chip doc-pendiente" title="${etiqueta}: pendiente">${etiqueta}</span>`;
     }).join('');
     const enlaceCarpeta = f.drive_folder_id
       ? `<a href="https://drive.google.com/drive/folders/${f.drive_folder_id}" target="_blank" rel="noopener" class="doc-carpeta">Ver carpeta</a>`
@@ -605,6 +608,18 @@
   cargar();
 })();
 
+// El menú «⋯» se coloca sobre la página (no dentro de la tarjeta) para que nunca se vea cortado
+document.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (!d.classList || !d.classList.contains('ficha-menu') || !d.open) return;
+  const menu = d.querySelector(':scope > div'), r = d.querySelector('summary').getBoundingClientRect();
+  menu.style.position = 'fixed';
+  menu.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
+  menu.style.top = (r.bottom + 4) + 'px';
+  const alto = menu.offsetHeight;
+  if (r.bottom + 4 + alto > window.innerHeight - 8) menu.style.top = Math.max(8, r.top - 4 - alto) + 'px';
+}, true);
+window.addEventListener('scroll', () => document.querySelectorAll('.ficha-menu[open]').forEach(d => d.removeAttribute('open')), true);
 document.addEventListener('click', (e) => {
   document.querySelectorAll('.ficha-menu[open]').forEach(d => { if (!d.contains(e.target) || e.target.closest('button')) d.removeAttribute('open'); });
 });
