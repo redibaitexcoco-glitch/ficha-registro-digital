@@ -158,3 +158,32 @@ UPDATE fichas_registro SET plantel = 'Red IBAI Tapachula Posgrados'
  WHERE trim(regexp_replace(lower(translate(plantel, 'áéíóúüÁÉÍÓÚÜ', 'aeiouuAEIOUU')), '\s+', ' ', 'g')) = 'red ibai tapachula';
 UPDATE tramites SET plantel = 'Red IBAI Tapachula Posgrados'
  WHERE trim(regexp_replace(lower(translate(plantel, 'áéíóúüÁÉÍÓÚÜ', 'aeiouuAEIOUU')), '\s+', ' ', 'g')) = 'red ibai tapachula';
+
+-- Comprobantes de pago de derechos de titulación/grado: uno por parcialidad (o pago total).
+-- Cada uno se revisa por separado; el estudiante puede agregar el siguiente aunque los
+-- anteriores ya estén verificados. Los que ya estaban como documento único se trasladan aquí.
+CREATE TABLE IF NOT EXISTS tramite_comprobantes (
+    id             SERIAL PRIMARY KEY,
+    tramite_id     INTEGER NOT NULL REFERENCES tramites(id) ON DELETE CASCADE,
+    concepto       VARCHAR(40) NOT NULL,              -- 'Parcialidad 1', 'Parcialidad 2'… 'Liquidación' o 'Pago total'
+    estado         VARCHAR(20) NOT NULL DEFAULT 'en_revision',  -- en_revision | verificado | no_cumple
+    motivo         TEXT,
+    drive_file_id  VARCHAR(100),
+    nombre_archivo VARCHAR(250),
+    version        SMALLINT NOT NULL DEFAULT 1,
+    revisado_por   VARCHAR(150),
+    revisado_en    TIMESTAMPTZ,
+    origen_doc_id  INTEGER UNIQUE,                    -- documento único del que se trasladó (si aplica)
+    creado_en      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actualizado_en TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_tramite_comprobantes_tramite ON tramite_comprobantes (tramite_id);
+INSERT INTO tramite_comprobantes (tramite_id, concepto, estado, motivo, drive_file_id, nombre_archivo, version, revisado_por, revisado_en, origen_doc_id, creado_en, actualizado_en)
+SELECT d.tramite_id, 'Comprobante', d.estado, d.motivo, d.drive_file_id, d.nombre_archivo, d.version, d.revisado_por, d.revisado_en, d.id, d.actualizado_en, d.actualizado_en
+  FROM tramite_documentos d
+ WHERE d.clave = 'comprobante_pago' AND NOT d.interno AND d.drive_file_id IS NOT NULL AND d.estado <> 'sin_cargar'
+ON CONFLICT (origen_doc_id) DO NOTHING;
+-- El documento único queda solo como encabezado del apartado (los archivos viven en tramite_comprobantes)
+UPDATE tramite_documentos SET estado = 'sin_cargar', drive_file_id = NULL, nombre_archivo = NULL, motivo = NULL
+ WHERE clave = 'comprobante_pago' AND NOT interno AND estado <> 'sin_cargar'
+   AND EXISTS (SELECT 1 FROM tramite_comprobantes c WHERE c.origen_doc_id = tramite_documentos.id);

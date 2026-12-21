@@ -152,3 +152,10 @@ body.admin-tablero { background: #e3e9ef; color: #0b1520; margin: 0; }
 .vp-op b { display: block; }
 .vp-op small { color: #5a6877; font-size: 0.78rem; }
 .cn-fila { justify-content: space-between; align-items: center; cursor: default; }
+
+/* Comprobantes de pago (varias parcialidades) */
+.tr-comprobantes .tr-cp-nota { margin: 4px 0 0; font-size: 0.86rem; color: #3d4b5c; }
+.tr-cp { border-top: 1px solid #eef1f4; margin-top: 10px; padding-top: 10px; }
+.tr-cp.mal .tr-motivo { color: #a0242f; font-weight: 600; }
+.tr-pago-form { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.tr-pago-form input[type=number] { width: 120px; }

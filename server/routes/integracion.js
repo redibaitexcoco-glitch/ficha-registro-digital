@@ -29,6 +29,8 @@ const curpLimpia = (v) => (limpiar(v) || '').toUpperCase().replace(/\s/g, '');
 async function tramiteConDocumentos(t) {
   const { rows: docs } = await pool.query(
     'SELECT clave, etiqueta, interno, estado, motivo, version, actualizado_en FROM tramite_documentos WHERE tramite_id = $1 ORDER BY interno, orden', [t.id]);
+  const { rows: comp } = await pool.query(
+    `SELECT id, concepto, estado, motivo, version, creado_en, actualizado_en FROM tramite_comprobantes WHERE tramite_id = $1 ORDER BY creado_en, id`, [t.id]);
   const cfg = TIPOS[t.tipo] || { documentos: [], internos: [] };
   const grupoDe = Object.fromEntries(cfg.documentos.map((d) => [d.clave, d.grupo]));
   const opcional = new Set(cfg.documentos.filter((d) => d.opcional).map((d) => d.clave));
@@ -38,6 +40,7 @@ async function tramiteConDocumentos(t) {
     programa: t.programa, periodo_ingreso: t.periodo_ingreso, periodo_egreso: t.periodo_egreso, modalidad_fija: cfg.modalidadFija || null, modalidad: t.modalidad, titulo_trabajo: t.titulo_trabajo,
     tel_celular: t.tel_celular, correo_electronico: t.correo_electronico, observaciones: t.observaciones, creado: t.created_at,
     documentos: docs.map((d) => ({ ...d, grupo: grupoDe[d.clave] || null, ayuda: ayudaDe[d.clave] || null, opcional: opcional.has(d.clave) })),
+    comprobantes: comp,
   };
 }
 
@@ -135,6 +138,17 @@ router.post('/tramites/:id(\\d+)/documentos/:clave', recibirArchivos, async (req
   const archivo = (req.files || [])[0];
   if (!archivo) return res.status(400).json({ error: 'No se recibió el documento.' });
   if (!esPdf(archivo)) return res.status(400).json({ error: 'El documento debe ser un PDF escaneado. No se aceptan fotografías.' });
+  // Compatibilidad: el comprobante de pago ahora admite varios archivos (uno por parcialidad)
+  if (req.params.clave === 'comprobante_pago') {
+    try {
+      const t = await tramiteDe(req, res); if (!t) return;
+      const sub = await guardarEnDrive(t, archivo, `comprobante_${Date.now()}`);
+      await pool.query(`INSERT INTO tramite_comprobantes (tramite_id, concepto, drive_file_id, nombre_archivo) VALUES ($1, 'Comprobante', $2, $3)`, [t.id, sub.fileId, sub.nombreArchivo]);
+      await recalcularEstado(pool, t.id);
+      const { rows: act } = await pool.query('SELECT * FROM tramites WHERE id = $1', [t.id]);
+      return res.json({ tramite: await tramiteConDocumentos(act[0]) });
+    } catch (err) { console.error('Error al subir comprobante:', err.message); return res.status(503).json({ error: 'No se pudo guardar el comprobante en este momento. Intenta de nuevo en unos minutos.' }); }
+  }
   try {
     const { rows } = await pool.query('SELECT * FROM tramites WHERE id = $1 AND curp = $2', [req.params.id, curpLimpia(req.body.curp)]);
     const t = rows[0];
@@ -163,6 +177,73 @@ router.post('/tramites/:id(\\d+)/documentos/:clave', recibirArchivos, async (req
   } catch (err) {
     console.error('Error al subir documento desde el Expediente:', err.message);
     res.status(503).json({ error: 'No se pudo guardar el documento en este momento. Intenta de nuevo en unos minutos.' });
+  }
+});
+
+// ===== Comprobantes de pago de derechos (varios: uno por parcialidad o pago total) =====
+const CONCEPTO_VALIDO = /^(Parcialidad \d{1,2}|Liquidación|Pago total)$/;
+async function tramiteDe(req, res) {
+  const { rows } = await pool.query('SELECT * FROM tramites WHERE id = $1 AND curp = $2', [req.params.id, curpLimpia(req.body.curp)]);
+  const t = rows[0];
+  if (!t) { res.status(404).json({ error: 'Trámite no encontrado.' }); return null; }
+  if (t.estado === 'concluido') { res.status(409).json({ error: 'El trámite ya está concluido.' }); return null; }
+  return t;
+}
+async function guardarEnDrive(t, archivo, nombreBase) {
+  let carpetaId = t.drive_folder_id;
+  if (!carpetaId) {
+    carpetaId = await obtenerOCrearCarpetaEstudiante({ curp: t.curp, primerApellido: t.primer_apellido, segundoApellido: t.segundo_apellido, nombres: t.nombres });
+    await pool.query('UPDATE tramites SET drive_folder_id = $1 WHERE id = $2', [carpetaId, t.id]);
+  }
+  const nombreArchivo = `${nombreSeguro(t.curp)}_${ETIQUETA_TIPO[t.tipo]}_${nombreBase}.pdf`;
+  const subido = await subirArchivo({ buffer: archivo.buffer, nombreArchivo, mimeType: 'application/pdf', carpetaId });
+  return { fileId: subido.fileId, nombreArchivo };
+}
+const slug = (x) => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '').toLowerCase();
+
+// POST /api/integracion/tramites/:id/comprobantes — agrega un comprobante { curp, concepto } + archivo
+router.post('/tramites/:id(\\d+)/comprobantes', recibirArchivos, async (req, res) => {
+  const archivo = (req.files || [])[0];
+  const concepto = String(req.body.concepto || '').trim();
+  if (!archivo) return res.status(400).json({ error: 'No se recibió el comprobante.' });
+  if (!esPdf(archivo)) return res.status(400).json({ error: 'El comprobante debe ser un PDF. No se aceptan fotografías.' });
+  if (!CONCEPTO_VALIDO.test(concepto)) return res.status(400).json({ error: 'Indica si es una parcialidad, la liquidación o el pago total.' });
+  try {
+    const t = await tramiteDe(req, res); if (!t) return;
+    const { rows: n } = await pool.query('SELECT count(*)::int AS n FROM tramite_comprobantes WHERE tramite_id = $1', [t.id]);
+    if (n[0].n >= 12) return res.status(409).json({ error: 'Ya tienes 12 comprobantes registrados. Comunícate con Servicios Escolares.' });
+    const sub = await guardarEnDrive(t, archivo, `comprobante_${slug(concepto)}_${n[0].n + 1}`);
+    await pool.query(`INSERT INTO tramite_comprobantes (tramite_id, concepto, drive_file_id, nombre_archivo) VALUES ($1, $2, $3, $4)`, [t.id, concepto, sub.fileId, sub.nombreArchivo]);
+    await recalcularEstado(pool, t.id);
+    const { rows: act } = await pool.query('SELECT * FROM tramites WHERE id = $1', [t.id]);
+    res.status(201).json({ tramite: await tramiteConDocumentos(act[0]) });
+  } catch (err) {
+    console.error('Error al subir comprobante:', err.message);
+    res.status(503).json({ error: 'No se pudo guardar el comprobante en este momento. Intenta de nuevo en unos minutos.' });
+  }
+});
+
+// POST /api/integracion/tramites/:id/comprobantes/:cid — reemplaza un comprobante en revisión o que no cumple
+router.post('/tramites/:id(\\d+)/comprobantes/:cid(\\d+)', recibirArchivos, async (req, res) => {
+  const archivo = (req.files || [])[0];
+  if (!archivo) return res.status(400).json({ error: 'No se recibió el comprobante.' });
+  if (!esPdf(archivo)) return res.status(400).json({ error: 'El comprobante debe ser un PDF. No se aceptan fotografías.' });
+  try {
+    const t = await tramiteDe(req, res); if (!t) return;
+    const { rows } = await pool.query('SELECT * FROM tramite_comprobantes WHERE id = $1 AND tramite_id = $2', [req.params.cid, t.id]);
+    const c = rows[0];
+    if (!c) return res.status(404).json({ error: 'Comprobante no encontrado.' });
+    if (c.estado === 'verificado') return res.status(409).json({ error: 'Este comprobante ya fue verificado; no es necesario volver a subirlo.' });
+    const version = c.version + 1;
+    const sub = await guardarEnDrive(t, archivo, `comprobante_${slug(c.concepto)}_${c.id}_v${version}`);
+    await pool.query(`UPDATE tramite_comprobantes SET drive_file_id = $1, nombre_archivo = $2, version = $3, estado = 'en_revision', motivo = NULL,
+                        revisado_por = NULL, revisado_en = NULL, actualizado_en = now() WHERE id = $4`, [sub.fileId, sub.nombreArchivo, version, c.id]);
+    await recalcularEstado(pool, t.id);
+    const { rows: act } = await pool.query('SELECT * FROM tramites WHERE id = $1', [t.id]);
+    res.json({ tramite: await tramiteConDocumentos(act[0]) });
+  } catch (err) {
+    console.error('Error al reemplazar comprobante:', err.message);
+    res.status(503).json({ error: 'No se pudo guardar el comprobante en este momento. Intenta de nuevo en unos minutos.' });
   }
 });
 

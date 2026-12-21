@@ -68,6 +68,67 @@
     try { pintarDetalle(await api(`${API}/${id}`)); } catch (e) { detalle.innerHTML = `<p class="tr-vacio">${esc(e.message)}</p>`; }
   }
 
+  // Comprobantes de pago: uno por parcialidad o pago total, cada uno con su revisión.
+  // Dentro de SIASE, «Verificar y registrar en Pagos» también lo captura en Pagos de Servicios Escolares.
+  function bloqueComprobantes(d, t) {
+    const cs = t.comprobantes || [];
+    const porRevisar = cs.filter((c) => c.estado === 'en_revision').length;
+    const resumen = cs.length ? `${cs.length} comprobante${cs.length === 1 ? '' : 's'}${porRevisar ? ` · ${porRevisar} por revisar` : ''}` : 'Sin comprobantes';
+    return `
+      <div class="tr-doc tr-comprobantes">
+        <div class="tr-doc-l1"><span><b>${esc(d.etiqueta)}</b> <small>(opcional)</small></span>${chip([resumen, porRevisar ? 'tr-azul' : cs.length ? 'tr-verde' : 'tr-gris'])}</div>
+        ${cs.length ? '<p class="tr-cp-nota">Enviados por el estudiante; revisa cada uno por separado.</p>' : ''}
+        ${cs.map((c) => `
+          <div class="tr-cp ${c.estado === 'no_cumple' ? 'mal' : ''}" data-comp="${c.id}">
+            <div class="tr-doc-l1"><span><b>${esc(c.concepto)}</b> <small>· ${esc(fecha(c.creado_en))}${c.version > 1 ? ` · versión ${c.version}` : ''}</small></span>${chip(ESTADO_DOC[c.estado] || [c.estado, 'tr-gris'])}</div>
+            ${c.motivo ? `<p class="tr-motivo">Motivo: ${esc(c.motivo)}</p>` : ''}
+            <div class="tr-doc-acciones">
+              ${c.url ? `<a class="btn-mini tr-ver" href="${esc(c.url)}" target="_blank" rel="noopener">Ver PDF</a>` : ''}
+              ${t.estado === 'concluido' ? '' : `
+              ${c.estado === 'verificado' ? '' : '<button type="button" class="btn-mini tr-ok" data-caccion="verificado">Verificado</button>'}
+              ${t.matricula ? `<button type="button" class="btn-mini tr-ok tr-registrar" data-caccion="registrar" hidden>${c.estado === 'verificado' ? 'Registrar en Pagos' : 'Verificar y registrar en Pagos'}</button>` : ''}
+              <button type="button" class="btn-mini tr-mal" data-caccion="no_cumple">No cumple</button>`}
+            </div>
+            <div class="tr-motivo-form" data-form="motivo" hidden>
+              <input type="text" placeholder="Motivo que verá el estudiante (ej. no se lee completo)" aria-label="Motivo">
+              <button type="button" class="btn-mini btn-principal" data-caccion="guardar-motivo">Guardar</button>
+            </div>
+            <div class="tr-motivo-form tr-pago-form" data-form="pago" hidden>
+              <select aria-label="Concepto"><option value="Abono">Parcialidad</option><option value="Pago total">Pago total</option></select>
+              <input type="number" min="1" step="0.01" placeholder="Monto" aria-label="Monto">
+              <input type="date" aria-label="Fecha de pago" value="${new Date().toISOString().slice(0, 10)}">
+              <select aria-label="Forma de pago"><option>Transferencia</option><option>Depósito</option><option>Efectivo</option><option>Tarjeta</option></select>
+              <button type="button" class="btn-mini btn-principal" data-caccion="guardar-pago">Registrar</button>
+            </div>
+          </div>`).join('')}
+      </div>`;
+  }
+
+  // ¿Se está dentro de SIASE (con acceso a Pagos de Servicios Escolares)?
+  let conPagos = null;
+  async function hayPagos() {
+    if (conPagos !== null) return conPagos;
+    try { const r = await fetch('/api/estudiantes?q=__sin__&limit=1'); conPagos = r.ok && Array.isArray(await r.json().catch(() => null)); } catch { conPagos = false; }
+    return conPagos;
+  }
+
+  async function registrarEnPagos(t, c, form) {
+    const [concepto, monto, fechaPago, forma] = form.querySelectorAll('select, input');
+    const m = Number(monto.value);
+    if (!(m > 0)) { alert('Escribe el monto del comprobante.'); monto.focus(); return; }
+    if (!fechaPago.value) { alert('Indica la fecha de pago.'); return; }
+    try {
+      const est = await api(`/api/estudiantes?q=${encodeURIComponent(t.matricula)}&limit=5`);
+      const lista = Array.isArray(est) ? est : (est.estudiantes || est.datos || []);
+      const e = lista.find((x) => String(x.matricula).toUpperCase() === String(t.matricula).toUpperCase());
+      if (!e) throw new Error(`No se encontró la matrícula ${t.matricula} en Servicios Escolares.`);
+      await api('/api/pagos', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ estudiante_id: e.id, tipo: 'titulacion', descripcion: concepto.value, monto: m, fecha_pago: fechaPago.value, forma_pago: forma.value, estatus: 'pagado', comprobante_tramite_id: c }) });
+      await api(`${API}/${abiertoId}/comprobantes/${c}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ estado: 'verificado' }) });
+      pintarDetalle(await api(`${API}/${abiertoId}`));
+    } catch (e) { alert(e.message); }
+  }
+
   function pintarDetalle(t) {
     document.getElementById('trTitulo').textContent = `${t.nombre_tramite} · ${t.folio}`;
     const est = t.documentos.filter((d) => !d.interno);
@@ -89,7 +150,7 @@
           ? `<a class="btn-mini tr-ver tr-carpeta" href="https://drive.google.com/drive/folders/${encodeURIComponent(t.drive_folder_id)}" target="_blank" rel="noopener">Ver carpeta en Drive</a>`
           : '<span class="tr-vacio tr-carpeta">La carpeta en Drive se crea cuando el estudiante sube su primer documento.</span>'}</div>
       <h3>Documentos del estudiante</h3>
-      ${est.map((d) => `
+      ${est.map((d) => d.clave === 'comprobante_pago' ? bloqueComprobantes(d, t) : `
         <div class="tr-doc ${d.estado === 'no_cumple' ? 'mal' : ''}" data-doc="${d.id}">
           <div class="tr-doc-l1">
             <span><b>${esc(d.etiqueta)}</b>${d.version > 1 ? ` <small>(versión ${d.version})</small>` : ''}</span>
@@ -143,6 +204,22 @@
       const sel = caja.querySelector('select');
       if (sel) sel.addEventListener('change', () => cambiarDoc(docId, { estado: sel.value }));
     });
+    detalle.querySelectorAll('.tr-cp[data-comp]').forEach((caja) => {
+      const cid = Number(caja.dataset.comp);
+      const forms = { motivo: caja.querySelector('[data-form="motivo"]'), pago: caja.querySelector('[data-form="pago"]') };
+      caja.querySelectorAll('[data-caccion]').forEach((b) => b.addEventListener('click', async () => {
+        const a = b.dataset.caccion;
+        if (a === 'no_cumple') { forms.pago.hidden = true; forms.motivo.hidden = false; forms.motivo.querySelector('input').focus(); return; }
+        if (a === 'registrar') { forms.motivo.hidden = true; forms.pago.hidden = false; forms.pago.querySelector('input').focus(); return; }
+        if (a === 'guardar-pago') return registrarEnPagos(t, cid, forms.pago);
+        const cuerpo = a === 'guardar-motivo' ? { estado: 'no_cumple', motivo: forms.motivo.querySelector('input').value } : { estado: a };
+        try {
+          await api(`${API}/${abiertoId}/comprobantes/${cid}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+          pintarDetalle(await api(`${API}/${abiertoId}`));
+        } catch (e) { alert(e.message); }
+      }));
+    });
+    hayPagos().then((si) => { if (si) detalle.querySelectorAll('.tr-registrar').forEach((b) => { b.hidden = false; }); });
     const accion = (id, fn) => { const b = document.getElementById(id); if (b) b.addEventListener('click', fn); };
     accion('trGuardarObs', () => patchTramite({ observaciones: document.getElementById('trObs').value }, 'Observaciones guardadas.'));
     accion('trConcluir', () => patchTramite({ concluido: true }));

@@ -24,7 +24,8 @@ router.get('/', async (req, res) => {
   try {
     const { rows } = await pool.query(
       `SELECT t.id, t.folio, t.tipo, t.estado, t.plantel, t.primer_apellido, t.segundo_apellido, t.nombres, t.curp, t.matricula, t.created_at,
-         COUNT(*) FILTER (WHERE NOT d.interno AND d.estado = 'en_revision')::int AS por_revisar,
+         (COUNT(*) FILTER (WHERE NOT d.interno AND d.estado = 'en_revision')
+           + (SELECT count(*) FROM tramite_comprobantes c WHERE c.tramite_id = t.id AND c.estado = 'en_revision'))::int AS por_revisar,
          COUNT(*) FILTER (WHERE NOT d.interno AND d.estado = 'no_cumple')::int AS no_cumplen,
          COUNT(*) FILTER (WHERE NOT d.interno AND d.estado = 'sin_cargar')::int AS sin_cargar,
          COUNT(*) FILTER (WHERE d.interno AND d.estado <> 'listo')::int AS internos_pendientes
@@ -44,10 +45,13 @@ router.get('/:id(\\d+)', async (req, res) => {
     const { rows } = await pool.query('SELECT * FROM tramites WHERE id = $1', [req.params.id]);
     if (!rows[0]) return res.status(404).json({ error: 'Trámite no encontrado.' });
     const { rows: docs } = await pool.query('SELECT * FROM tramite_documentos WHERE tramite_id = $1 ORDER BY interno, orden', [req.params.id]);
+    const { rows: comp } = await pool.query('SELECT * FROM tramite_comprobantes WHERE tramite_id = $1 ORDER BY creado_en, id', [req.params.id]);
     const t = rows[0];
+    const url = (f) => (f ? `https://drive.google.com/file/d/${f}/view` : null);
     res.json({
       ...t, nombre_tramite: TIPOS[t.tipo] ? TIPOS[t.tipo].nombre : t.tipo,
-      documentos: docs.map((d) => ({ ...d, url: d.drive_file_id ? `https://drive.google.com/file/d/${d.drive_file_id}/view` : null })),
+      documentos: docs.map((d) => ({ ...d, url: url(d.drive_file_id) })),
+      comprobantes: comp.map((c) => ({ ...c, url: url(c.drive_file_id) })),
     });
   } catch (err) {
     console.error(err);
@@ -74,6 +78,25 @@ router.patch('/:id(\\d+)/documentos/:docId(\\d+)', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'No se pudo actualizar el documento.' });
+  }
+});
+
+// PATCH /api/fichas/tramites/:id/comprobantes/:cid — { estado, motivo }
+router.patch('/:id(\\d+)/comprobantes/:cid(\\d+)', async (req, res) => {
+  const { estado } = req.body || {};
+  const motivo = limpiar(req.body && req.body.motivo);
+  if (!ESTADOS_ESTUDIANTE.includes(estado)) return res.status(400).json({ error: 'Estado no válido.' });
+  if (estado === 'no_cumple' && !motivo) return res.status(400).json({ error: 'Indica el motivo para que el estudiante sepa qué corregir.' });
+  try {
+    const { rowCount } = await pool.query(
+      `UPDATE tramite_comprobantes SET estado = $1, motivo = $2, revisado_por = $3, revisado_en = now(), actualizado_en = now() WHERE id = $4 AND tramite_id = $5`,
+      [estado, estado === 'no_cumple' ? motivo : null, (req.auth && req.auth.user) || null, req.params.cid, req.params.id]);
+    if (!rowCount) return res.status(404).json({ error: 'Comprobante no encontrado.' });
+    const estadoTramite = await recalcularEstado(pool, req.params.id);
+    res.json({ ok: true, estado_tramite: estadoTramite });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'No se pudo actualizar el comprobante.' });
   }
 });
 

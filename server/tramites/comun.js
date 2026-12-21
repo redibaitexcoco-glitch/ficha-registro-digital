@@ -42,6 +42,9 @@ async function recalcularEstado(db, tramiteId) {
   // Internos que ya no se gestionan (por ejemplo, el certificado de terminación) tampoco cuentan
   const rows = todos.filter((d) => (d.interno ? internos.has(d.clave) || !(cfg.internos || []).length
     : !(d.estado === 'sin_cargar' && (!pedidos.has(d.clave) || pedidos.get(d.clave).opcional))));
+  // Comprobantes de pago (opcionales): cuentan los que se subieron, cada uno por separado
+  const { rows: comp } = await db.query('SELECT estado FROM tramite_comprobantes WHERE tramite_id = $1', [tramiteId]);
+  rows.push(...comp.map((c) => ({ clave: 'comprobante', interno: false, estado: c.estado })));
   if (!t[0] || t[0].estado === 'concluido') return t[0] && t[0].estado;
   let estado = 'en_revision';
   if (rows.some((d) => !d.interno && d.estado === 'no_cumple')) estado = 'con_observaciones';
