@@ -1,0 +1,12 @@
+/* SIASE 2.0: misma imagen que el portal cuando Trámites se abre dentro de SIASE.
+   Solo aplica con html.embebido-siase (el panel suelto y el formulario público no cambian). */
+@font-face { font-family: "Inter"; src: url("/fonts/inter.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Fraunces"; src: url("/fonts/fraunces.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+html.embebido-siase body.admin-tablero { font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif; background: #f8f5ef; -webkit-font-smoothing: antialiased; }
+html.embebido-siase .admin-tablero button, html.embebido-siase .admin-tablero input, html.embebido-siase .admin-tablero select, html.embebido-siase .admin-tablero textarea { font-family: inherit; }
+html.embebido-siase .admin-tablero .tb-hero { background: #142a46; }
+html.embebido-siase .admin-tablero .tb-hero::after { background: rgba(226,196,140,0.16); }
+html.embebido-siase .admin-tablero .tb-hero h1 { font-family: "Fraunces", Georgia, serif; font-weight: 600; letter-spacing: -.01em; }
+html.embebido-siase .admin-tablero .tb-card, html.embebido-siase .admin-tablero .tb-caja { border-color: #e6e1d7; border-radius: 14px; box-shadow: 0 1px 2px rgba(20,42,70,.04), 0 6px 18px rgba(20,42,70,.05); }
+html.embebido-siase .admin-tablero .tb-nav button { border-color: #e6e1d7; border-radius: 999px; }
+html.embebido-siase .admin-tablero .tb-nav button.activo { background: #142a46; border-color: #142a46; color: #fff; }
