@@ -139,7 +139,53 @@ async function abrirArchivo(fileId) {
   return { nombre: meta.data.name, mimeType: meta.data.mimeType, tamano: meta.data.size, stream: r.data };
 }
 
+/**
+ * Lee (solo lectura) una carpeta general con una subcarpeta por estudiante: devuelve las
+ * subcarpetas con sus archivos (incluye los de subcarpetas internas, hasta 3 niveles) y los
+ * archivos sueltos de la carpeta general. No modifica nada en Drive.
+ */
+const TIPO_CARPETA = 'application/vnd.google-apps.folder';
+async function listarHijos(drive, carpetaId) {
+  const elementos = [];
+  let pageToken;
+  do {
+    const r = await drive.files.list({
+      q: `'${String(carpetaId).replace(/[^A-Za-z0-9_-]/g, '')}' in parents and trashed = false`,
+      fields: 'nextPageToken, files(id, name, mimeType, size, webViewLink, modifiedTime)',
+      pageSize: 200, pageToken, supportsAllDrives: true, includeItemsFromAllDrives: true,
+    });
+    elementos.push(...(r.data.files || []));
+    pageToken = r.data.nextPageToken;
+  } while (pageToken);
+  return elementos;
+}
+async function archivosDe(drive, carpetaId, ruta = '', nivel = 0) {
+  const hijos = await listarHijos(drive, carpetaId);
+  const archivos = [];
+  for (const h of hijos) {
+    if (h.mimeType === TIPO_CARPETA) {
+      if (nivel < 2) archivos.push(...await archivosDe(drive, h.id, `${ruta}${h.name}/`, nivel + 1));
+    } else {
+      archivos.push({ id: h.id, nombre: `${ruta}${h.name}`, mime: h.mimeType, tamano: Number(h.size || 0), url: h.webViewLink || null });
+    }
+  }
+  return archivos;
+}
+async function leerCarpetaGeneral(carpetaId) {
+  const drive = obtenerCliente();
+  const meta = await drive.files.get({ fileId: carpetaId, fields: 'id, name, mimeType', supportsAllDrives: true });
+  if (meta.data.mimeType !== TIPO_CARPETA) throw Object.assign(new Error('El enlace no es de una carpeta.'), { estado: 400 });
+  const hijos = await listarHijos(drive, carpetaId);
+  const subcarpetas = [], sueltos = [];
+  for (const h of hijos) {
+    if (h.mimeType === TIPO_CARPETA) subcarpetas.push({ id: h.id, nombre: h.name, url: h.webViewLink || null, archivos: await archivosDe(drive, h.id) });
+    else sueltos.push({ id: h.id, nombre: h.name, mime: h.mimeType, tamano: Number(h.size || 0), url: h.webViewLink || null });
+  }
+  return { carpeta: { id: meta.data.id, nombre: meta.data.name }, subcarpetas, sueltos };
+}
+
 module.exports = {
+  leerCarpetaGeneral,
   abrirArchivo,
   obtenerOCrearCarpetaEstudiante,
   subirArchivo,

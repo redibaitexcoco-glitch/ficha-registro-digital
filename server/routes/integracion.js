@@ -289,7 +289,52 @@ function tipoReal(archivo) {
   if (b.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
   return null;
 }
-router.post('/archivos', recibirArchivos, async (req, res) => {
+// Documentos anteriores (carpeta de Drive que se usaba antes de SIASE): solo lectura.
+// GET /api/integracion/drive/carpeta?id=… — subcarpetas por estudiante con sus archivos
+router.get('/drive/carpeta', async (req, res) => {
+  const id = String(req.query.id || '');
+  if (!/^[A-Za-z0-9_-]{10,100}$/.test(id)) return res.status(400).json({ error: 'El enlace de la carpeta no es válido.' });
+  try {
+    const { leerCarpetaGeneral } = require('../services/googleDrive');
+    res.json(await leerCarpetaGeneral(id));
+  } catch (err) {
+    if (err.estado === 400) return res.status(400).json({ error: err.message });
+    const codigo = err.code || (err.response && err.response.status);
+    if (codigo === 404 || codigo === 403) return res.status(403).json({ error: 'La cuenta del sistema no tiene acceso a esa carpeta. Compártela como Lector con la cuenta del sistema.' });
+    console.error('Error al leer la carpeta de documentos anteriores:', err.message);
+    res.status(503).json({ error: 'No se pudo leer la carpeta en este momento. Intenta de nuevo en unos minutos.' });
+  }
+});
+// GET /api/integracion/drive/archivo/:id — contenido de un archivo (para copiarlo o separar páginas)
+const TAMANO_ANTERIOR = 25 * 1024 * 1024;
+router.get('/drive/archivo/:id', async (req, res) => {
+  const id = String(req.params.id || '');
+  if (!/^[A-Za-z0-9_-]{10,100}$/.test(id)) return res.status(400).json({ error: 'Archivo no válido.' });
+  try {
+    const { abrirArchivo } = require('../services/googleDrive');
+    const a = await abrirArchivo(id);
+    if (Number(a.tamano || 0) > TAMANO_ANTERIOR) { a.stream.destroy(); return res.status(413).json({ error: 'El archivo supera 25 MB.' }); }
+    res.setHeader('Content-Type', a.mimeType || 'application/octet-stream');
+    res.setHeader('X-Nombre-Archivo', encodeURIComponent(a.nombre || 'archivo'));
+    a.stream.on('error', () => res.destroy()).pipe(res);
+  } catch (err) {
+    const codigo = err.code || (err.response && err.response.status);
+    if (codigo === 404 || codigo === 403) return res.status(403).json({ error: 'La cuenta del sistema no tiene acceso a ese archivo.' });
+    console.error('Error al leer un archivo de documentos anteriores:', err.message);
+    res.status(503).json({ error: 'No se pudo leer el archivo.' });
+  }
+});
+
+// Los documentos anteriores pueden ser escaneos grandes: este punto acepta hasta 15 MB.
+const multerArchivos = require('multer')({ storage: require('multer').memoryStorage(), limits: { fileSize: 15 * 1024 * 1024, files: 1 } });
+function recibirArchivoGrande(req, res, next) {
+  multerArchivos.any()(req, res, (err) => {
+    if (!err) return next();
+    if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'El archivo supera el límite de 15 MB.' });
+    return res.status(400).json({ error: 'No se pudo procesar el archivo.' });
+  });
+}
+router.post('/archivos', recibirArchivoGrande, async (req, res) => {
   const archivo = (req.files || [])[0];
   if (!archivo) return res.status(400).json({ error: 'No se recibió el archivo.' });
   const tipo = tipoReal(archivo);
