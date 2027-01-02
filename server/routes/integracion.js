@@ -278,6 +278,24 @@ router.get('/ficha-documentos', async (req, res) => {
   }
 });
 
+// GET /api/integracion/fichas-alta — Fichas de Registro de inscripción recientes, para que Servicios
+// Escolares dé de alta sin volver a capturar (SIASE descarta las que ya tienen alta por CURP).
+router.get('/fichas-alta', async (req, res) => {
+  const dias = Math.min(Math.max(parseInt(req.query.dias, 10) || 240, 7), 730);
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, plantel, programa_educativo, primer_apellido, segundo_apellido, nombres, upper(curp) AS curp,
+              tel_celular, correo_electronico, matricula_asignada, doc_fotografia_id AS foto_id, capturado_por, created_at
+       FROM fichas_registro
+       WHERE COALESCE(tramite, 'Inscripción') = 'Inscripción' AND created_at >= now() - ($1 || ' days')::interval
+       ORDER BY created_at DESC LIMIT 400`, [String(dias)]);
+    res.json({ fichas: rows });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'No se pudieron consultar las fichas.' });
+  }
+});
+
 // POST /api/integracion/archivos — guarda un archivo en la carpeta de Drive del estudiante.
 // Campos: archivo, nombre_archivo, carpeta_id (opcional), curp, matricula, primer_apellido, segundo_apellido, nombres
 const TIPOS_ARCHIVO = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png' };
